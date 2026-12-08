@@ -1,0 +1,40 @@
+/* Phase 5: shared accessibility and narrow-screen safeguards */
+:where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:3px solid #087d83;outline-offset:3px}
+.top :focus-visible{outline-color:#fff}
+main,article,.learning-main,.intro-main,.lab,.card,.tablewrap,.scroll{min-width:0}
+main,article{overflow-wrap:break-word}
+.tablewrap,.scroll{max-width:100%;overflow-x:auto}
+pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+textarea,select,input:not([type=checkbox]):not([type=radio]){max-width:100%}
+@media(max-width:800px){.top{height:auto;min-height:64px;flex-wrap:wrap;padding-top:12px;padding-bottom:12px}.top nav{flex-wrap:wrap}.top a{overflow-wrap:anywhere}.mobile-toggle,.step-actions button,.lessonfooter button,.learning-nav button,.intro-nav button{min-height:44px}.tablewrap input,.lab input,.lab select,.lab textarea,input,select,textarea{font-size:16px}.intro-main{padding:20px}.coursecrumb{padding:9px 16px}.btn{white-space:normal;text-align:center}.curriculum a{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+/* v17 mobile refinements */
+.academy-menu,.intro-toggle{display:none}
+@media(max-width:800px){
+.top.compact-ready{display:flex;justify-content:space-between;gap:8px}.top.compact-ready .academy-menu,.intro-toggle{display:inline-flex;align-items:center;min-height:44px;border:1px solid currentColor;border-radius:6px;padding:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}.top.compact-ready nav{display:none;width:100%}.top.compact-ready.menu-open nav{display:flex;flex-direction:column;align-items:stretch;gap:4px}.top.compact-ready nav a{padding:10px;min-height:44px}.top.compact-ready .logo{flex:1;min-width:0}.intro-nav.collapse-ready:not(.expanded) #steps,.intro-nav.collapse-ready:not(.expanded) > a{display:none}.intro-toggle{float:right}.course-art{height:76px!important;min-height:0!important}.coursecrumb{font-size:12px}.coursecrumb a:nth-of-type(2){display:inline-block;max-width:155px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+ table:has(#estimateRows){display:block;width:100%;min-width:0!important}table:has(#estimateRows) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#estimateRows{display:block}#estimateRows tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border:1px solid #cbd8e2;border-radius:10px;padding:12px;margin:10px 0}#estimateRows td{display:block;min-width:0!important;padding:0!important;border:0!important}#estimateRows td:first-child{grid-column:1/-1}#estimateRows input,#estimateRows textarea{width:100%!important;min-width:0;box-sizing:border-box;display:block;margin:5px 0;padding:8px;font:inherit;border:1px solid #aebfd0;border-radius:5px}#estimateRows td[data-label]::before{content:attr(data-label);display:block;font-size:12px;font-weight:600}table:has(#estimateRows) tfoot,table:has(#estimateRows) tfoot tr{display:block}table:has(#estimateRows) tfoot th{display:inline-block;padding:5px} .tablewrap,.scroll{overscroll-behavior-inline:contain}
+}
+
+/* v18: targeted mobile form refinements */
+.mobile-field-label{display:none}
+@media(max-width:800px){
+.coursecrumb a:nth-of-type(2){max-width:none;overflow:visible;text-overflow:clip}
+.coursecrumb .mobile-crumb{display:inline}
+.intro-nav .intro-toggle{float:none;border:1px solid #aebfcd;background:#eaf4f7;color:#142c48;margin:8px 0;font-weight:700;justify-content:center}
+#estimateRows .mobile-field-label{display:block;font-size:13px;font-weight:650;margin:8px 0 2px}
+#estimateRows textarea{min-height:64px;height:64px;resize:vertical;font:inherit}
+#estimateRows input,#estimateRows textarea,#taskRows input{font-size:16px;min-height:44px}
+#estimateRows td:nth-child(5),#estimateRows td:nth-child(6){background:#eaf4f7;border-radius:6px;padding:8px!important;grid-column:auto;font-weight:700;overflow-wrap:anywhere}
+#estimateRows td:nth-child(7){display:flex;align-items:center;justify-content:center}
+#estimateRows [data-del]{min-width:44px;min-height:44px;font-size:20px}
+ table:has(#taskRows){display:block;width:100%;min-width:0!important}
+ table:has(#taskRows) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#taskRows{display:block}#taskRows tr{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border:1px solid #cbd8e2;border-radius:10px;padding:12px;margin:10px 0}
+#taskRows td{display:block;min-width:0!important;padding:0!important;border:0!important}#taskRows td:first-child{font-size:13px;color:#51677d;font-weight:700}#taskRows td:nth-child(2){font-weight:750;font-size:16px}#taskRows td[data-label]::before{content:attr(data-label);display:block;font-size:13px;font-weight:650;margin-top:6px}
+#taskRows input{width:100%!important;border:1px solid #aebfd0;border-radius:6px;padding:8px;box-sizing:border-box;font:inherit;font-size:16px}
+.learning-actions{flex-wrap:wrap}.learning-actions .btn{max-width:100%}
+}
+@media(max-width:400px){.learning-actions{align-items:stretch;flex-direction:column}.learning-actions .btn{text-align:center}.top.compact-ready .logo{font-size:13px}}
+/* Keep keyboard focus visible; suppress only pointer-initiated article focus. */
+#view.touch-focus:focus:not(:focus-visible){outline:none}
+html:not(.keyboard-navigation) #view.touch-focus:focus{outline:none}

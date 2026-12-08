@@ -1,0 +1,11 @@
+WBS ID,Work package,Group,Primary role,Optimistic,Most likely,Pessimistic,Expected effort person-days,Illustrative duration working days,Predecessors,Evidence status
+WP-01,Requirements and scope validation,Planning,BA,3,5,7,5.000000,10,,Unvalidated
+WP-02,Solution design,Planning,Developer,3,4,5,4.000000,5,WP-01,Unvalidated
+WP-03,Request submission,Employee experience,Developer,4,6,10,6.333333,8,WP-02,Unvalidated
+WP-04,Request status tracking,Employee experience,Developer,3,5,9,5.333333,7,WP-02,Unvalidated
+WP-05,Administration queue,Admin experience,Developer,5,8,14,8.500000,11,WP-02,Unvalidated
+WP-06,Email notification integration,Shared capabilities,Developer,3,6,12,6.500000,9,WP-03,Unvalidated
+WP-07,Access controls,Shared capabilities,Developer,2,4,6,4.000000,5,WP-02,Unvalidated
+WP-08,Integrated system testing,Release readiness,QA,4,7,10,7.000000,14,"WP-03,WP-04,WP-05,WP-06,WP-07",Unvalidated
+WP-09,User acceptance support,Release readiness,BA,4,7,12,7.333333,15,WP-08,Unvalidated
+WP-10,Release preparation and deployment,Release readiness,Developer,2,3,4,3.000000,4,WP-09,Unvalidated
