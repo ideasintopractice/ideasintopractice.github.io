@@ -14,7 +14,7 @@
   article.innerHTML = '<div class="learning-top"><h3>AI-Powered Project Planning &amp; Estimation</h3><span id="status" class="learning-status"></span></div><div class="learning-meter"><span id="bar"></span></div><div class="learning-actions"><span id="percentage" class="learning-status"></span><a id="action" class="btn"></a></div><p class="small">Includes Getting Started, six learning modules, practical exercises and final assessments.</p>';
   document.getElementById('myCourses').appendChild(article);
   IIPProgress.watch('atlas', progress => {
-    article.querySelector('#status').textContent = progress.allDone ? 'Published content completed' : progress.hasStarted ? 'In progress' : 'Not started';
+    article.querySelector('#status').textContent = progress.allDone ? 'Course completed' : progress.hasStarted ? 'In progress' : 'Not started';
     article.querySelector('#bar').style.width = progress.progress + '%';
     article.querySelector('#percentage').textContent = progress.progress + '% complete';
     IIPProgress.setResumeLink(article.querySelector('#action'), progress, ' →');
