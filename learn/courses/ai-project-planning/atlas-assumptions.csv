@@ -1,0 +1,9 @@
+ID,Assumption,Owner,Status
+ASM-01,Ten-week target is negotiable until baseline approval,Sponsor,Unvalidated
+ASM-02,Both developers available at 80%,Engineering lead,Unvalidated
+ASM-03,QA available at 50%,QA lead,Unvalidated
+ASM-04,BA available at 50%,BA lead,Unvalidated
+ASM-05,Notification integration documentation available,Integration owner,Unvalidated
+ASM-06,Acceptance criteria can be agreed during requirements validation,Product owner,Unvalidated
+ASM-07,Acceptance stakeholders available when required,Sponsor,Unvalidated
+ASM-08,Existing access controls can be reused,Technical lead,Unvalidated
