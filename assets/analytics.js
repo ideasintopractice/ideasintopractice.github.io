@@ -17,15 +17,31 @@
   const pages = ['/', '/books/', '/books/' + book + '/', '/books/ai-powered-pm/',
     '/learn/', '/learn/courses/', '/learn/my-learning/', overview, '/privacy/'];
   const production = location.origin === origin;
-  // Enhanced measurement can inspect the address independently. Skip untrusted
-  // landing parameters rather than rewriting the visitor's URL or course state.
-  const safeAddress = (section || pages.includes(path)) &&
-    (!location.search || (section === 'introduction' && /^\?step=[0-3]$/.test(location.search)) ||
-      (modules.includes(section) && /^\?page=(?:[1-4]|assignment|resources|builder)$/.test(location.search))) &&
-    (!location.hash || /^#(?:main|books|about|resources|top|labs|start|faq)$/.test(location.hash));
+  // Campaign links use a controlled vocabulary. Keep new values generic and
+  // review them before adding them here. Each source has approved mediums.
+  const campaignSources = new Map([
+    ['linkedin', ['social', 'paid_social']],
+    ['pinterest', ['social', 'paid_social']]
+  ]);
+  const campaignFields = new Map([
+    ['utm_campaign', {field: 'campaign_name', values: ['ideas-into-practice', 'books', 'academy', 'ai-project-planning']}],
+    ['utm_content', {field: 'campaign_content', values: ['post', 'profile', 'pin']}],
+    ['utm_term', {field: 'campaign_term', values: ['ai-project-management', 'project-planning', 'project-estimation']}]
+  ]);
+  const referrerOrigins = new Set([
+    'https://linkedin.com/', 'https://www.linkedin.com/', 'https://lnkd.in/',
+    'https://pinterest.com/', 'https://www.pinterest.com/', 'https://pin.it/',
+    'https://google.com/', 'https://www.google.com/', 'https://www.google.co.uk/',
+    'https://www.google.ca/', 'https://www.google.com.au/', 'https://www.google.co.in/',
+    'https://bing.com/', 'https://www.bing.com/', 'https://duckduckgo.com/'
+  ]);
+  const allowedFragment = /^#(?:main|books|about|resources|top|labs|start|faq|iip-preferences)$/;
+  const originalSearch = location.search;
+  const attribution = production ? approvedAttribution() : null;
   const denied = {ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied'};
   let active = false;
   let initialized = false;
+  let blocked = false;
   let choice = readChoice();
 
   function readChoice() {
@@ -36,6 +52,45 @@
   }
 
   function tag() { window.dataLayer.push(arguments); }
+
+  function approvedAttribution() {
+    // The tag can read the address and document referrer independently of the
+    // config overrides. Do not load it if either contains unapproved data.
+    if (!(section || pages.includes(path))) return null;
+    const referrer = document.referrer;
+    const referred = referrerOrigins.has(referrer);
+    if (referrer && !referred && referrer !== origin + '/') return null;
+    const result = {page_referrer: referred ? referrer : 'about:blank', ignore_referrer: !referred};
+    const query = new Map();
+    for (const pair of originalSearch ? originalSearch.slice(1).split('&') : []) {
+      if (!/^[a-z_]+=[a-z0-9_-]+$/.test(pair)) return null;
+      const [name, value] = pair.split('=');
+      if (query.has(name)) return null;
+      query.set(name, value);
+    }
+    for (const [name, value] of query) {
+      if (name === 'step' && section === 'introduction' && /^[0-3]$/.test(value)) continue;
+      if (name === 'page' && modules.includes(section) && /^(?:[1-4]|assignment|resources|builder)$/.test(value)) continue;
+      if (name === 'utm_source' || name === 'utm_medium') continue;
+      const field = campaignFields.get(name);
+      if (!field?.values.includes(value)) return null;
+      result[field.field] = value;
+    }
+    if (result.campaign_name || result.campaign_content || result.campaign_term ||
+        query.has('utm_source') || query.has('utm_medium')) {
+      const source = query.get('utm_source');
+      const medium = query.get('utm_medium');
+      if (!campaignSources.get(source)?.includes(medium) || !result.campaign_name) return null;
+      result.campaign_source = source;
+      result.campaign_medium = medium;
+    }
+    return result;
+  }
+
+  function safeAddress() {
+    return attribution && location.pathname.replace(/\/index\.html$/, '/') === path &&
+      location.search === originalSearch && (!location.hash || allowedFragment.test(location.hash));
+  }
 
   function clearCookies() {
     let cookies;
@@ -60,6 +115,7 @@
 
   function apply() {
     if (!production) return;
+    blocked ||= !safeAddress();
     if (choice !== 'accepted') {
       window['ga-disable-' + id] = true;
       if (active) {
@@ -69,7 +125,11 @@
       clearCookies();
       return;
     }
-    if (active || !safeAddress) return;
+    if (blocked) {
+      window['ga-disable-' + id] = true;
+      return;
+    }
+    if (active) return;
     window['ga-disable-' + id] = false;
     active = true;
     if (initialized) {
@@ -82,8 +142,8 @@
     tag('consent', 'update', {...denied, analytics_storage: 'granted'});
     tag('js', new Date());
     tag('config', id, {
-      page_location: origin + path, page_referrer: 'about:blank',
-      ignore_referrer: true, cookie_domain: 'none', cookie_flags: 'SameSite=Lax;Secure',
+      ...attribution, page_location: origin + path,
+      cookie_domain: 'none', cookie_flags: 'SameSite=Lax;Secure',
       allow_google_signals: false, allow_ad_personalization_signals: false,
       allow_enhanced_conversions: false, ads_data_redaction: true
     });
@@ -98,7 +158,7 @@
   }
 
   document.addEventListener('click', event => {
-    if (!active) return;
+    if (!active || blocked || !safeAddress()) return;
     const link = event.target.closest('a');
     if (!link) return;
     if (link.href === 'https://www.amazon.com/dp/B0HRDMJ88V') {
@@ -111,7 +171,7 @@
   }, true);
 
   window.addEventListener('iip-milestone', ({detail}) => {
-    if (!active || !section || !detail) return;
+    if (!active || blocked || !safeAddress() || !section || !detail) return;
     const params = {course_id: course};
     switch (detail.type) {
       case 'course_start':
@@ -128,6 +188,10 @@
     }
   });
 
+  // This site uses static pages and ordinary anchor links. If a fragment
+  // changes, recheck it before any tag listener can act on the new address.
+  window.addEventListener('hashchange', apply);
+  window.addEventListener('popstate', apply);
   apply();
   document.addEventListener('DOMContentLoaded', () => {
     const panel = document.createElement('section');

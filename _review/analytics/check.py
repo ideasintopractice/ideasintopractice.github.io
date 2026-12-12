@@ -37,8 +37,8 @@ def route(r):
         return r.abort()
     r.fulfill(path=file, content_type=mimetypes.guess_type(str(file))[0] or 'application/octet-stream')
 
-def visit(path):
-    p.goto(BASE+path)
+def visit(path, referrer=None):
+    p.goto(BASE+path, referer=referrer)
     assert p.locator('#iip-preferences').count()==1, path
     assert p.locator('#iip-preferences').is_visible(),path
     assert p.locator('footer a[href="/privacy/"]').count()==1
@@ -74,8 +74,22 @@ def keyboard(selector):
     assert p.evaluate('document.activeElement.matches(":focus-visible") && getComputedStyle(document.activeElement).outlineStyle!="none"')
     p.keyboard.press('Enter')
 
+
+def config():
+    return p.evaluate("Array.from(dataLayer).find(command => command[0] === 'config')[2]")
+
+
+def suppressed(path, referrer=None):
+    before = len(requests)
+    visit(path, referrer)
+    assert len(requests) == before and p.evaluate('typeof mockLoads') == 'undefined', (path, referrer)
+    assert p.evaluate("window['ga-disable-G-BV9N14GL2W'] === true")
+    assert p.evaluate('dataLayer.length') == 0
+
+
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path=shutil.which('chromium'),args=['--no-sandbox'])
+    b = pw.chromium.launch(executable_path=shutil.which('chromium'),
+                           args=['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND'])
     ctx = b.new_context(service_workers='block')
     ctx.route('**/*', route)
     # Retain only names to check the final intro step during navigation.
@@ -163,6 +177,70 @@ with sync_playwright() as pw:
         visit(path)
         assert collect()==(['view_course'] if path==COURSE else ['view_book'] if path==BOOK else [])
     print('consent, origin, views, prior progress and withdrawal passed',flush=True)
+
+    linkedin = '?utm_source=linkedin&utm_medium=social&utm_campaign=books'
+    pinterest = '?utm_source=pinterest&utm_medium=paid_social&utm_campaign=academy&utm_content=pin&utm_term=project-planning'
+    for query, source, medium, name, extra in [
+        (linkedin, 'linkedin', 'social', 'books', {}),
+        (pinterest, 'pinterest', 'paid_social', 'academy',
+         {'campaign_content': 'pin', 'campaign_term': 'project-planning'}),
+    ]:
+        visit(BOOK+query, 'https://www.'+source+'.com/')
+        assert collect() == ['view_book']
+        settings = config()
+        assert settings['page_location'] == BASE+BOOK
+        assert settings['page_referrer'] == 'https://www.'+source+'.com/'
+        assert not settings['ignore_referrer']
+        assert {k: v for k,v in settings.items() if k.startswith('campaign_')} == {
+            'campaign_source': source, 'campaign_medium': medium, 'campaign_name': name, **extra
+        }
+    for referrer in ['https://www.google.com/', 'https://www.bing.com/', 'https://www.linkedin.com/']:
+        visit('/', referrer)
+        assert p.evaluate('document.referrer') == referrer
+        assert collect() == []
+        assert config()['page_referrer'] == referrer and not config()['ignore_referrer']
+        assert not any(k.startswith('campaign_') for k in config())
+    visit('/')
+    assert collect() == [] and config()['page_referrer'] == 'about:blank' and config()['ignore_referrer']
+    visit(COURSE+'module-1/index.html?page=3&'+linkedin[1:]+'#main')
+    assert p.is_visible('#saveprompt') and collect() == []
+    assert config()['page_location'] == BASE+COURSE+'module-1/'
+    assert config()['campaign_source'] == 'linkedin'
+    for suffix in [
+        linkedin+'&utm_source=linkedin', linkedin+'&email=PRIVATE@example.test',
+        linkedin+'&utm_content=PRIVATE', linkedin+'&utm_term=private', linkedin+'&utm_campaign=books',
+        linkedin+'&gclid=private', linkedin+'&utm_content=%70ost', linkedin+'#PRIVATE',
+        linkedin.replace('books', 'jane-doe'), linkedin.replace('social', 'email'),
+        linkedin.replace('linkedin', 'private'), '?utm_campaign=books', '?utm_source=linkedin',
+        linkedin+'&page=3', linkedin+'&', linkedin+'&UTM_content=post',
+    ]:
+        suppressed(BOOK+suffix)
+    for referrer in [
+        'https://www.linkedin.com/in/private/', 'https://www.google.com/?q=PRIVATE',
+        'https://private.linkedin.com/', 'https://preview.example/', 'http://www.linkedin.com/',
+    ]:
+        suppressed(BOOK+linkedin, referrer)
+    visit(BOOK+linkedin)
+    assert collect() == ['view_book']
+    p.evaluate("location.hash = 'PRIVATE'")
+    p.wait_for_function("window['ga-disable-G-BV9N14GL2W'] === true")
+    p.evaluate("location.hash = ''; document.querySelector('.cover').addEventListener('click', e=>e.preventDefault()); document.querySelector('.cover img').click()")
+    assert collect() == ['view_book']
+    visit(BOOK+linkedin)
+    p.click(prefs)
+    p.click(reject)
+    assert not ctx.cookies()
+    suppressed(BOOK+pinterest, 'https://www.pinterest.com/')
+    p.click(prefs)
+    p.click(accept)
+    p.wait_for_function('window.mockLoads === 1')
+    assert collect() == ['view_book']
+    p.click(prefs)
+    p.click(reject)
+    p.click(prefs)
+    p.click(accept)
+    assert collect() == ['view_book']
+    print('campaigns, origin-only referrers, unsafe addresses, consent and deduplication passed', flush=True)
     # Clear only the isolated test profile's progress to exercise a new learner.
     p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('iip-atlas-')).forEach(k=>localStorage.removeItem(k))")
     p.evaluate("sessionStorage.removeItem('observed')")
