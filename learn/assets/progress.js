@@ -105,7 +105,43 @@
     window.addEventListener('iip-progress-change', update);
   }
 
-  window.IIPProgress = { registry, get, read, href, setResumeLink, watch };
+  // Observe only explicit milestones. The original save remains authoritative,
+  // including its error handling. Never pass exercise state to analytics.
+  function observeSave(save, index) {
+    const course = registry.atlas;
+    const key = index ? course.modules[index - 1] : course.intro;
+    function snapshot(lesson) {
+      const allowed = index ? course.lessons : course.steps;
+      const done = completed(read(key).completed, allowed);
+      const progress = get('atlas');
+      const section = progress.sections[index];
+      return {
+        started: progress.hasStarted,
+        lesson: done.includes(lesson),
+        module: section.completed === section.total,
+        course: progress.allDone
+      };
+    }
+
+    return (action, lesson) => {
+      if (!action) return save();
+      const before = snapshot(lesson);
+      save();
+      const after = snapshot(lesson);
+      function emit(type) {
+        const detail = {type};
+        if (type === 'lesson_complete') detail.lesson = index ? lesson : String(lesson + 1);
+        window.dispatchEvent(new CustomEvent('iip-milestone', {detail}));
+      }
+      if (action === 'start' && !before.started && after.started) emit('course_start');
+      if (action === 'start') return;
+      if (action === 'lesson' && !before.lesson && after.lesson) emit('lesson_complete');
+      if (index && !before.module && after.module) emit('module_complete');
+      if (!before.course && after.course) emit('course_complete');
+    };
+  }
+
+  window.IIPProgress = { observeSave, registry, get, read, href, setResumeLink, watch };
   document.querySelectorAll('[data-course-resume]').forEach(link => {
     watch(link.dataset.courseResume, progress => setResumeLink(link, progress));
   });
