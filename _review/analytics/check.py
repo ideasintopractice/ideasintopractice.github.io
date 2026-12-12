@@ -4,6 +4,7 @@ from urllib.parse import urlsplit, unquote
 from playwright.sync_api import sync_playwright
 from collections import Counter
 import json, mimetypes, shutil
+from datetime import datetime, timezone
 
 ROOT = Path.cwd()
 BASE = 'https://ideasintopractice.github.io'
@@ -12,11 +13,21 @@ BOOK = '/books/ai-powered-project-manager/'
 TAG = 'https://www.googletagmanager.com/gtag/js?id=G-BV9N14GL2W'
 PAGES = sorted('/' + str(f.relative_to(ROOT))[:-10] for f in ROOT.rglob('index.html'))
 errors, requests = [], []
+DURATION = 15552000000
+KEY = 'iip-analytics-consent-v1'
+NOW = 1800000000000
+DISABLED = "window['ga-disable-G-BV9N14GL2W'] === true"
 mock = """
 window.mockLoads = (window.mockLoads || 0) + 1;
-if (!window['ga-disable-G-BV9N14GL2W']) {
-  document.cookie = '_ga=mock; path=/; Secure';
-  document.cookie = '_ga_BV9N14GL2W=mock; path=/; Secure';
+window.mockPageViews = 0;
+const mockPush = dataLayer.push;
+dataLayer.push = function(command) {
+  if (command[0] === 'config' && !window['ga-disable-G-BV9N14GL2W']) {
+    window.mockPageViews++;
+    document.cookie = '_ga=mock; path=/; Secure';
+    document.cookie = '_ga_BV9N14GL2W=mock; path=/; Secure';
+  }
+  return mockPush.call(this, command);
 }
 """
 
@@ -45,6 +56,7 @@ def visit(path, referrer=None):
     assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'), (path, p.viewport_size)
 
 def collect():
+    p.wait_for_function('window.mockPageViews === 1')
     commands = p.evaluate('Array.from(window.dataLayer || [], a=>Array.from(a))')
     assert 'PRIVATE' not in json.dumps(commands,default=str)
     for command in commands:
@@ -65,6 +77,8 @@ def collect():
         if cmd[0]=='config':
             assert cmd[1]=='G-BV9N14GL2W' and '?' not in cmd[2]['page_location']
             assert not cmd[2]['allow_google_signals'] and not cmd[2]['allow_ad_personalization_signals']
+            assert cmd[2]['cookie_expires'] == 15552000 and cmd[2]['cookie_update'] is False
+            assert cmd[2]['cookie_domain'] == 'none' and cmd[2]['cookie_flags'] == 'SameSite=Lax;Secure'
         if cmd[0]=='event':
             assert set(cmd[2]) <= {'book_id','course_id','module_id','lesson_id'}
     return [c[1] for c in commands if c[0]=='event']
@@ -87,9 +101,215 @@ def suppressed(path, referrer=None):
     assert p.evaluate('dataLayer.length') == 0
 
 
+def consent_lifecycle(browser):
+    """Independent cases with a frozen clock and isolated storage."""
+    accept = '#iip-consent [value=accepted]'
+    reject = '#iip-consent [value=rejected]'
+    prefs = '#iip-preferences'
+    passed = []
+
+    def record(decision, now, **changes):
+        return dict(version=1, decision=decision, decidedAt=now,
+                    expiresAt=now+DURATION) | changes
+
+    def setup(seed=None, hold=False, restricted=None):
+        context = browser.new_context(service_workers='block')
+        delayed = []
+
+        def handle(r):
+            if hold and r.request.url == TAG:
+                requests.append(TAG)
+                delayed.append(r)
+            else:
+                route(r)
+
+        context.route('**/*', handle)
+        page = context.new_page()
+        now = datetime.fromtimestamp(NOW/1000, timezone.utc)
+        page.clock.install(time=now)
+        page.clock.pause_at(datetime.fromtimestamp(NOW/1000+10, timezone.utc))
+        page.goto(BASE+'/')
+        if seed is not None:
+            page.evaluate('(v) => localStorage.setItem("iip-analytics-consent-v1", v)', seed)
+        if restricted:
+            page.add_init_script(restricted)
+        if seed is not None or restricted:
+            page.reload()
+        return context, page, delayed
+
+    def saved(page):
+        return page.evaluate('(key) => JSON.parse(localStorage.getItem(key))', KEY)
+
+    def deny(page, context):
+        assert page.evaluate(DISABLED)
+        assert not context.cookies()
+        assert page.evaluate("!(window.dataLayer || []).some(c => c[0] === 'config')")
+
+    def revoked(page):
+        assert page.evaluate(DISABLED)
+        assert page.evaluate("Array.from(dataLayer.at(-1)).slice(0,2).join() === 'consent,update'")
+        assert page.evaluate("dataLayer.at(-1)[2].analytics_storage === 'denied'")
+
+    for decision in ['accepted', 'rejected']:
+        ctx, page, _ = setup()
+        initial = len(requests)
+        assert page.is_visible(accept) and page.is_visible(reject)
+        deny(page, ctx)
+        now = page.evaluate('Date.now()')
+        page.click(accept if decision == 'accepted' else reject)
+        expected = record(decision, now)
+        assert saved(page) == expected
+        page.goto(BASE+'/books/')
+        page.reload()
+        assert saved(page) == expected and not page.is_visible(accept)
+        if decision == 'accepted':
+            page.wait_for_function('mockPageViews === 1')
+            assert len(ctx.cookies()) == 2
+        else:
+            assert len(requests) == initial
+            deny(page, ctx)
+        page.clock.set_system_time(datetime.fromtimestamp((expected['expiresAt']-1)/1000, timezone.utc))
+        page.reload()
+        assert not page.is_visible(accept) and saved(page) == expected
+        if decision == 'accepted':
+            page.wait_for_function('mockPageViews === 1')
+        before_expiry = len(requests)
+        page.clock.run_for(1)
+        assert page.is_visible(accept)
+        assert page.evaluate(DISABLED) and not ctx.cookies()
+        if decision == 'accepted':
+            revoked(page)
+        page.reload()
+        assert len(requests) == before_expiry
+        deny(page, ctx)
+        assert page.is_visible(accept) and saved(page) == expected
+        page.click(accept if decision == 'accepted' else reject)
+        assert saved(page) == record(decision, expected['expiresAt'])
+        if decision == 'accepted':
+            page.wait_for_function('mockPageViews === 1')
+        passed.append(decision+' lifecycle and exact 180-day boundary')
+        ctx.close()
+
+    for label, value in {
+        'legacy accept': 'accepted', 'legacy reject': 'rejected', 'invalid JSON': '{',
+        'unsupported version': json.dumps(record('accepted', NOW, version=2)),
+        'missing expiration': json.dumps(dict(version=1, decision='accepted', decidedAt=NOW)),
+        'future decision': json.dumps(record('accepted', NOW+20000)),
+        'invalid timestamp type': json.dumps(record('accepted', NOW, decidedAt=str(NOW))),
+        'invalid duration': json.dumps(record('accepted', NOW, expiresAt=NOW+DURATION+1)),
+        'invalid decision': json.dumps(record('unknown', NOW)),
+    }.items():
+        before = len(requests)
+        ctx, page, _ = setup(value)
+        deny(page, ctx)
+        assert len(requests) == before and page.is_visible(accept)
+        ctx.close()
+        passed.append(label)
+
+    expired = json.dumps(record('accepted', NOW-DURATION))
+    ctx, page, _ = setup(expired)
+    now = page.evaluate('Date.now()')
+    page.click(reject)
+    assert saved(page) == record('rejected', now)
+    deny(page, ctx)
+    ctx.close()
+    passed.append('expired acceptance renewed as rejection')
+
+    # Jump wall time without running scheduled callbacks, as in a suspended tab.
+    ctx, page, _ = setup()
+    page.click(accept)
+    page.wait_for_function('mockPageViews === 1')
+    page.clock.set_system_time(datetime.fromtimestamp(saved(page)['expiresAt']/1000, timezone.utc))
+    assert not page.is_visible(accept)
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    assert page.is_visible(accept) and not ctx.cookies()
+    revoked(page)
+    passed.append('suspended tab expiry on visibility change')
+    ctx.close()
+
+    ctx, page, _ = setup()
+    other = ctx.new_page()
+    other.goto(BASE+'/')
+    page.click(reject)
+    other.wait_for_function("document.querySelector('#iip-consent').hidden")
+    deny(other, ctx)
+    page.click(prefs)
+    page.click(accept)
+    other.wait_for_function('mockPageViews === 1')
+    assert saved(page) == saved(other)
+    page.click(prefs)
+    page.click(reject)
+    other.wait_for_function(DISABLED)
+    revoked(other)
+    assert not ctx.cookies()
+    passed.append('cross-tab rejection, acceptance and withdrawal')
+    ctx.close()
+
+    for method in ['getItem', 'setItem']:
+        before = len(requests)
+        script = f'Storage.prototype.{method} = () => {{ throw new DOMException("Blocked", "SecurityError"); }}'
+        ctx, page, _ = setup(restricted=script)
+        page.click(accept)
+        deny(page, ctx)
+        assert len(requests) == before and page.is_visible(accept)
+        assert 'could not be saved' in page.locator('#iip-choice').inner_text()
+        page.reload()
+        assert page.is_visible(accept)
+        passed.append('blocked storage '+method)
+        ctx.close()
+
+    for reason in ['withdrawal', 'expiry', 'unsafe history']:
+        ctx, page, delayed = setup(hold=True)
+        page.click(accept)
+        page.wait_for_selector('script[src*="googletagmanager"]', state='attached')
+        assert page.evaluate("Array.from(dataLayer).every(c => c[0] === 'consent' && c[1] === 'default')")
+        if reason == 'withdrawal':
+            page.click(prefs)
+            page.click(reject)
+        elif reason == 'expiry':
+            page.clock.set_system_time(datetime.fromtimestamp(saved(page)['expiresAt']/1000, timezone.utc))
+        else:
+            page.evaluate("history.pushState(null, '', '?unsafe=PRIVATE')")
+        assert len(delayed) == 1
+        delayed.pop().fulfill(content_type='application/javascript', body=mock)
+        page.wait_for_function('window.mockLoads === 1')
+        assert page.evaluate('mockPageViews') == 0
+        deny(page, ctx)
+        if reason == 'expiry':
+            assert page.is_visible(accept)
+        passed.append('pending tag '+reason)
+        ctx.close()
+
+    ctx, page, _ = setup()
+    page.click(accept)
+    page.wait_for_function('mockPageViews === 1')
+    page.evaluate("history.pushState(null, '', '?private=PRIVATE')")
+    revoked(page)
+    assert not ctx.cookies()
+    page.go_back()
+    assert page.evaluate(DISABLED)
+    page.click(prefs)
+    page.click(accept)
+    assert page.evaluate(DISABLED) and page.evaluate('mockPageViews') == 1
+    page.goto(BASE+BOOK)
+    page.wait_for_function('mockPageViews === 1')
+    assert not page.evaluate(DISABLED)
+    page.evaluate("history.replaceState(null, '', '?private=PRIVATE')")
+    revoked(page)
+    page.evaluate("""document.querySelector('.cover').onclick = event => event.preventDefault();
+                     document.querySelector('.cover img').click();""")
+    assert page.evaluate("!dataLayer.some(c => c[1] === 'amazon_click')")
+    passed.append('history changes, blocked document and next eligible page')
+    ctx.close()
+    print(f'Consent lifecycle and tag cases: {len(passed)} passed, 0 failed', flush=True)
+
+
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=shutil.which('chromium'),
                            args=['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND'])
+    consent_lifecycle(b)
+    assert not errors, errors
+    requests.clear()
     ctx = b.new_context(service_workers='block')
     ctx.route('**/*', route)
     # Retain only names to check the final intro step during navigation.
@@ -120,8 +340,19 @@ with sync_playwright() as pw:
         for path in PAGES:
             visit(path)
             assert p.locator(accept).is_visible() and p.locator(reject).is_visible()
-            if path=='/' and width in (390,1440):
-                p.screenshot(path=str(Path(__file__).with_name(f'consent-{width}.png')))
+            if path=='/':
+                if width in (390,1440):
+                    p.screenshot(path=str(Path(__file__).with_name(f'consent-{width}.png')))
+                p.keyboard.press('Tab')
+                assert p.evaluate("document.activeElement.closest('#iip-consent') !== null")
+                button_style = """button => {
+                    const css = getComputedStyle(button);
+                    return [css.color, css.backgroundColor, css.fontWeight, css.padding, css.minWidth];
+                }"""
+                assert p.locator(accept).evaluate(button_style) == p.locator(reject).evaluate(button_style)
+                for option in [accept, reject]:
+                    p.locator(option).focus()
+                    assert p.evaluate('document.activeElement.matches(":focus-visible") && getComputedStyle(document.activeElement).outlineStyle!="none"')
         print('layout',width,len(PAGES),flush=True)
     assert not ctx.cookies() and not requests
     p.locator('footer a[href="/privacy/"]').click()
@@ -240,7 +471,7 @@ with sync_playwright() as pw:
     p.click(prefs)
     p.click(accept)
     assert collect() == ['view_book']
-    print('campaigns, origin-only referrers, unsafe addresses, consent and deduplication passed', flush=True)
+    print('2 campaigns, 3 approved origins and 21 invalid URL/referrer cases passed', flush=True)
     # Clear only the isolated test profile's progress to exercise a new learner.
     p.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('iip-atlas-')).forEach(k=>localStorage.removeItem(k))")
     p.evaluate("sessionStorage.removeItem('observed')")
