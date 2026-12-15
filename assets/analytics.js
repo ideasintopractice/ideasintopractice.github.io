@@ -6,6 +6,7 @@
 
   const id = 'G-BV9N14GL2W';
   const key = 'iip-analytics-consent-v1';
+  const introHandoffKey = 'iip-analytics-intro-handoff-v1';
   const consentDuration = 180 * 24 * 60 * 60 * 1000;
   const consentVersion = 1;
   const decisions = ['accepted', 'rejected'];
@@ -43,6 +44,15 @@
   const originalReferrer = document.referrer;
   const attribution = production ? approvedAttribution() : null;
   const denied = {ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied'};
+  const tagSettings = {
+    ...attribution,
+    page_location: origin + path,
+    cookie_domain: 'none', cookie_flags: 'SameSite=Lax;Secure',
+    cookie_update: false,
+    send_page_view: false,
+    allow_google_signals: false, allow_ad_personalization_signals: false,
+    allow_enhanced_conversions: false, ads_data_redaction: true
+  };
   let active = false;
   let initialized = false;
   let blocked = false;
@@ -121,11 +131,20 @@
       paths.add(current);
       paths.add(current + '/');
     }
+    const labels = location.hostname.split('.');
+    const domains = ['', '; Domain=' + location.hostname];
+    // Older versions of the tag could create first-party cookies on a parent
+    // domain. The browser rejects scopes outside this host's cookie ancestry,
+    // including public suffixes.
+    for (let index = 1; index < labels.length - 1; index++) {
+      domains.push('; Domain=' + labels.slice(index).join('.'));
+    }
+    const analyticsCookies = new Set(['_ga', '_ga_' + id.slice(2)]);
     for (const pair of cookies.split(';')) {
       const name = pair.split('=')[0].trim();
-      if (!/^_(?:ga(?:_[\w-]+)?|gid|gat(?:_[\w-]+)?)$/.test(name)) continue;
+      if (!analyticsCookies.has(name)) continue;
       for (const prefix of paths) {
-        for (const domain of ['', '; Domain=' + location.hostname]) {
+        for (const domain of domains) {
           document.cookie = name + '=; Max-Age=0; Path=' + prefix + domain + '; Secure';
         }
       }
@@ -139,7 +158,16 @@
     }
     active = false;
     pendingEvents.length = 0;
+    try { sessionStorage.removeItem(introHandoffKey); } catch { /* Storage unavailable. */ }
     clearCookies();
+  }
+
+  function currentTagSettings() {
+    // The stream cookie can be refreshed by Google even with cookie_update
+    // disabled. Configure the remaining lifetime so a new visit does not
+    // start another 180-day window.
+    const secondsLeft = Math.floor(choice.expiresAt / 1000) - Math.ceil(Date.now() / 1000);
+    return {...tagSettings, cookie_expires: Math.max(1, secondsLeft)};
   }
 
   function apply() {
@@ -154,6 +182,9 @@
       window['ga-disable-' + id] = true;
       window.dataLayer = window.dataLayer || [];
       tag('consent', 'default', {...denied, analytics_storage: 'denied'});
+      // Install global defaults before the downloaded tag can process any
+      // commands. Enhanced measurement must share the same page context.
+      tag('set', currentTagSettings());
       const script = document.createElement('script');
       script.async = true;
       script.referrerPolicy = 'no-referrer';
@@ -169,21 +200,37 @@
     if (!tagLoaded || active) return;
     window['ga-disable-' + id] = false;
     active = true;
-    tag('consent', 'update', {...denied, analytics_storage: 'granted'});
-    if (initialized) return;
+    const settings = currentTagSettings();
+    tag('set', settings);
+    if (initialized) {
+      tag('consent', 'update', {...denied, analytics_storage: 'granted'});
+      return;
+    }
     initialized = true;
     tag('js', new Date());
-    tag('config', id, {
-      ...attribution, page_location: origin + path,
-      cookie_domain: 'none', cookie_flags: 'SameSite=Lax;Secure',
-      cookie_expires: 15552000, cookie_update: false,
-      allow_google_signals: false, allow_ad_personalization_signals: false,
-      allow_enhanced_conversions: false, ads_data_redaction: true
-    });
-    // Config sends the single automatic page view.
+    tag('config', id, settings);
+    tag('consent', 'update', {...denied, analytics_storage: 'granted'});
+    tag('event', 'page_view', {...attribution, page_location: tagSettings.page_location});
     if (path === '/books/' + book + '/') tag('event', 'view_book', {book_id: book});
     if (path === overview) tag('event', 'view_course', {course_id: course});
+    sendIntroHandoff();
     for (const [name, params] of pendingEvents.splice(0)) tag('event', name, params);
+  }
+
+  function sendIntroHandoff() {
+    let handoff;
+    try {
+      const saved = sessionStorage.getItem(introHandoffKey);
+      sessionStorage.removeItem(introHandoffKey);
+      handoff = JSON.parse(saved);
+    } catch { return; }
+    const age = Date.now() - handoff?.at;
+    if (section !== 'module-1' || handoff?.decision !== choice.decidedAt ||
+        !(age >= 0 && age < 30000)) return;
+    tag('event', 'lesson_complete', {
+      course_id: course, module_id: 'introduction', lesson_id: '4',
+      page_location: origin + overview + 'introduction/'
+    });
   }
 
   function sync() {
@@ -236,6 +283,16 @@
         break;
       case 'lesson_complete':
         if (['1','2','3','4'].includes(detail.lesson)) {
+          if (section === 'introduction' && detail.lesson === '4') {
+            // The intro immediately opens Module 1 when this step completes.
+            // Hand off once to that document to avoid queuing this event
+            // just before the known navigation. Leave learner navigation
+            // independent of the tag and bind the marker to current consent.
+            try {
+              sessionStorage.setItem(introHandoffKey, JSON.stringify({at: Date.now(), decision: choice.decidedAt}));
+              return;
+            } catch { /* If tab storage is unavailable, try on this page. */ }
+          }
           recordEvent('lesson_complete', {...params, module_id: section, lesson_id: detail.lesson});
         }
     }

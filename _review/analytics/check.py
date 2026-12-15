@@ -22,7 +22,9 @@ window.mockLoads = (window.mockLoads || 0) + 1;
 window.mockPageViews = 0;
 const mockPush = dataLayer.push;
 dataLayer.push = function(command) {
-  if (command[0] === 'config' && !window['ga-disable-G-BV9N14GL2W']) {
+  if (((command[0] === 'config' && command[2].send_page_view !== false) ||
+      (command[0] === 'event' && command[1] === 'page_view')) &&
+      !window['ga-disable-G-BV9N14GL2W']) {
     window.mockPageViews++;
     document.cookie = '_ga=mock; path=/; Secure';
     document.cookie = '_ga_BV9N14GL2W=mock; path=/; Secure';
@@ -59,29 +61,50 @@ def collect():
     p.wait_for_function('window.mockPageViews === 1')
     commands = p.evaluate('Array.from(window.dataLayer || [], a=>Array.from(a))')
     assert 'PRIVATE' not in json.dumps(commands,default=str)
+    config_index = next(i for i, command in enumerate(commands) if command[0] == 'config')
+    settings = commands[config_index][2]
+    view_indices = [i for i, command in enumerate(commands) if command[:2] == ['event', 'page_view']]
+    assert len(view_indices) == 1 and view_indices[0] > config_index
+    view = commands[view_indices[0]][2]
+    assert view['page_location'] == settings['page_location']
+    assert '?' not in view['page_location'] and '#' not in view['page_location']
+    assert set(view) <= {'page_location','page_referrer','ignore_referrer',
+                         'campaign_source','campaign_medium','campaign_name',
+                         'campaign_content','campaign_term'}
+    assert settings['send_page_view'] is False
+    assert commands[1][0]=='set' and commands[config_index-2]==['set',settings]
     for command in commands:
-        if command[0]=='event':
+        if command[0]=='event' and command[1]!='page_view':
             for key,value in command[2].items():
                 assert value in {
                     'course_id':['ai-project-planning'], 'book_id':['ai-powered-project-manager'],
                     'module_id':['introduction']+[f'module-{i}' for i in range(1,7)],
-                    'lesson_id':list('1234')
+                    'lesson_id':list('1234'),
+                    'page_location':[BASE+COURSE+'introduction/']
                 }[key]
     assert sum(c[0]=='config' for c in commands)==1, commands
     assert p.evaluate('mockLoads')==1
     assert commands[0][2]['analytics_storage']=='denied'
-    assert commands[1][2]['analytics_storage']=='granted'
+    first_grant = next(i for i, c in enumerate(commands)
+                       if c[:2] == ['consent', 'update'] and c[2]['analytics_storage']=='granted')
+    assert config_index < first_grant < view_indices[0]
     for cmd in commands:
         if cmd[0]=='consent':
             assert all(cmd[2][k]=='denied' for k in ('ad_storage','ad_user_data','ad_personalization'))
         if cmd[0]=='config':
             assert cmd[1]=='G-BV9N14GL2W' and '?' not in cmd[2]['page_location']
             assert not cmd[2]['allow_google_signals'] and not cmd[2]['allow_ad_personalization_signals']
-            assert cmd[2]['cookie_expires'] == 15552000 and cmd[2]['cookie_update'] is False
+            preference = p.evaluate("JSON.parse(localStorage.getItem('iip-analytics-consent-v1'))")
+            remaining = p.evaluate('(expiry)=>Math.floor((expiry-Date.now())/1000)', preference['expiresAt'])
+            # A persisted choice can have only a fraction of a second left.
+            assert abs(cmd[2]['cookie_expires'] - max(1,remaining)) <= 5
+            assert cmd[2]['cookie_update'] is False
             assert cmd[2]['cookie_domain'] == 'none' and cmd[2]['cookie_flags'] == 'SameSite=Lax;Secure'
-        if cmd[0]=='event':
-            assert set(cmd[2]) <= {'book_id','course_id','module_id','lesson_id'}
-    return [c[1] for c in commands if c[0]=='event']
+        if cmd[0]=='event' and cmd[1]!='page_view':
+            assert set(cmd[2]) <= {'book_id','course_id','module_id','lesson_id','page_location'}
+            if 'page_location' in cmd[2]:
+                assert cmd[1]=='lesson_complete' and cmd[2]['module_id']=='introduction' and cmd[2]['lesson_id']=='4'
+    return [c[1] for c in commands if c[0]=='event' and c[1]!='page_view']
 
 def keyboard(selector):
     p.locator(selector).focus()
@@ -163,7 +186,7 @@ def consent_lifecycle(browser):
         page.reload()
         assert saved(page) == expected and not page.is_visible(accept)
         if decision == 'accepted':
-            page.wait_for_function('mockPageViews === 1')
+            page.wait_for_function('window.mockPageViews === 1')
             assert len(ctx.cookies()) == 2
         else:
             assert len(requests) == initial
@@ -172,7 +195,7 @@ def consent_lifecycle(browser):
         page.reload()
         assert not page.is_visible(accept) and saved(page) == expected
         if decision == 'accepted':
-            page.wait_for_function('mockPageViews === 1')
+            page.wait_for_function('window.mockPageViews === 1')
         before_expiry = len(requests)
         page.clock.run_for(1)
         assert page.is_visible(accept)
@@ -186,7 +209,7 @@ def consent_lifecycle(browser):
         page.click(accept if decision == 'accepted' else reject)
         assert saved(page) == record(decision, expected['expiresAt'])
         if decision == 'accepted':
-            page.wait_for_function('mockPageViews === 1')
+            page.wait_for_function('window.mockPageViews === 1')
         passed.append(decision+' lifecycle and exact 180-day boundary')
         ctx.close()
 
@@ -218,7 +241,7 @@ def consent_lifecycle(browser):
     # Jump wall time without running scheduled callbacks, as in a suspended tab.
     ctx, page, _ = setup()
     page.click(accept)
-    page.wait_for_function('mockPageViews === 1')
+    page.wait_for_function('window.mockPageViews === 1')
     page.clock.set_system_time(datetime.fromtimestamp(saved(page)['expiresAt']/1000, timezone.utc))
     assert not page.is_visible(accept)
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -235,7 +258,7 @@ def consent_lifecycle(browser):
     deny(other, ctx)
     page.click(prefs)
     page.click(accept)
-    other.wait_for_function('mockPageViews === 1')
+    other.wait_for_function('window.mockPageViews === 1')
     assert saved(page) == saved(other)
     page.click(prefs)
     page.click(reject)
@@ -262,7 +285,7 @@ def consent_lifecycle(browser):
         ctx, page, delayed = setup(hold=True)
         page.click(accept)
         page.wait_for_selector('script[src*="googletagmanager"]', state='attached')
-        assert page.evaluate("Array.from(dataLayer).every(c => c[0] === 'consent' && c[1] === 'default')")
+        assert page.evaluate("Array.from(dataLayer, c => c[0]).join() === 'consent,set'")
         if reason == 'withdrawal':
             page.click(prefs)
             page.click(reject)
@@ -282,7 +305,7 @@ def consent_lifecycle(browser):
 
     ctx, page, _ = setup()
     page.click(accept)
-    page.wait_for_function('mockPageViews === 1')
+    page.wait_for_function('window.mockPageViews === 1')
     page.evaluate("history.pushState(null, '', '?private=PRIVATE')")
     revoked(page)
     assert not ctx.cookies()
@@ -292,7 +315,7 @@ def consent_lifecycle(browser):
     page.click(accept)
     assert page.evaluate(DISABLED) and page.evaluate('mockPageViews') == 1
     page.goto(BASE+BOOK)
-    page.wait_for_function('mockPageViews === 1')
+    page.wait_for_function('window.mockPageViews === 1')
     assert not page.evaluate(DISABLED)
     page.evaluate("history.replaceState(null, '', '?private=PRIVATE')")
     revoked(page)
@@ -316,7 +339,7 @@ with sync_playwright() as pw:
     ctx.add_init_script("""
       const layer = window.dataLayer = [];
       layer.push = function(command) {
-        if (command[0] === 'event') {
+        if (command[0] === 'event' && command[1] !== 'page_view') {
           sessionStorage.setItem('observed', (sessionStorage.getItem('observed') || '') + command[1] + ' ');
         }
         return Array.prototype.push.call(this,command);
@@ -484,6 +507,18 @@ with sync_playwright() as pw:
     assert collect().count('lesson_complete')==3
     p.click('#next')
     p.wait_for_url('**/module-1/index.html')
+    assert collect()==['lesson_complete']
+    assert not p.evaluate("sessionStorage.getItem('iip-analytics-intro-handoff-v1')")
+    p.reload()
+    assert collect()==[]
+    p.evaluate("""() => {
+      const choice = JSON.parse(localStorage.getItem('iip-analytics-consent-v1'));
+      sessionStorage.setItem('iip-analytics-intro-handoff-v1',
+        JSON.stringify({at: Date.now()-30001, decision: choice.decidedAt}));
+    }""")
+    p.reload()
+    assert collect()==[]
+    assert not p.evaluate("sessionStorage.getItem('iip-analytics-intro-handoff-v1')")
     visit('/learn/my-learning/')
     p.click('#action')
     p.wait_for_url('**/module-1/index.html?page=1')
