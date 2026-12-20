@@ -1,0 +1,50 @@
+/* Isolated risk-intelligence prototype; no shared course styling overrides. */
+[hidden]{display:none!important}
+.risk-crumb{margin-top:0}
+#overview h1{max-width:24ch}
+.risk-progress-card{background:white;border:1px solid var(--line);border-radius:15px;padding:24px}
+.risk-progress-card h2{margin-top:0}
+.risk-progress-number{font-size:36px;font-weight:800;color:var(--teal);line-height:1.2}
+.risk-planned{display:flex;justify-content:space-between;gap:16px;padding:16px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--muted)}
+.risk-planned span:last-child{white-space:nowrap;font-size:14px}
+.risk-shell{display:grid;grid-template-columns:minmax(225px,280px) minmax(0,1fr);gap:24px;align-items:start}
+.risk-sidebar{padding:18px;position:sticky;top:20px}
+.risk-sidebar h2{font-size:16px;margin:0 0 8px}
+.risk-sidebar nav{display:grid;gap:5px;margin-top:14px}
+.risk-sidebar nav a{padding:10px;border-radius:7px;text-decoration:none;color:var(--ink);line-height:1.45;font-size:14px;display:block}
+.risk-sidebar nav a:hover,.risk-sidebar nav a[aria-current="step"]{background:var(--pale)}
+.risk-sidebar nav a[aria-current="step"]{border-left:4px solid var(--teal);font-weight:750}
+.risk-side-tools{border-top:1px solid var(--line);padding-top:16px;margin-top:16px;display:grid;gap:12px;font-size:14px}
+.risk-side-tools .btn{font-size:13px}
+#riskMenu{display:none}
+.risk-article{padding:clamp(20px,4vw,38px);min-width:0}
+.risk-article h1{font-size:clamp(1.7rem,3.8vw,2.4rem);line-height:1.2}
+.risk-article h2{font-size:1.35rem;margin-top:30px}
+.risk-article h3{font-size:1.1rem}
+.risk-article .lead{font-size:1.08rem}
+.risk-block{padding:18px;border:1px solid var(--line);border-radius:10px;margin:20px 0}
+.risk-block h3{margin-top:0}
+.risk-warning{background:#fff2d8;border-left:4px solid #bd8426;padding:16px;border-radius:7px;margin:20px 0}
+.risk-table{overflow-x:auto;margin:20px 0}
+.risk-table table{border-collapse:collapse;width:100%;font-size:14px;min-width:480px}
+.risk-table th,.risk-table td{border-bottom:1px solid var(--line);padding:11px 12px;text-align:left;vertical-align:top}
+.risk-table th{background:var(--pale);color:var(--navy)}
+.risk-quiz fieldset{border:0;margin:0;padding:0;min-width:0}
+.risk-quiz legend{font-weight:750;margin-bottom:10px;color:var(--navy)}
+.risk-option{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);border-radius:8px;padding:12px;margin:8px 0;cursor:pointer}
+.risk-option:hover{background:var(--pale)}
+.risk-option input{accent-color:var(--teal);margin-top:5px;flex:none}
+.risk-feedback{padding:12px;margin:12px 0 0;background:var(--pale);border-radius:7px}
+.risk-feedback.incorrect{background:var(--amber)}
+.risk-article textarea{display:block;width:100%;border:1px solid #aec1ce;border-radius:8px;padding:12px;resize:vertical;min-height:130px;color:var(--ink);font:inherit}
+.risk-article label.field{display:block;font-weight:750;margin:15px 0 4px}
+.risk-prompt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--pale);border:1px solid var(--line);padding:14px;border-radius:8px;font-size:14px;min-height:100px}
+.risk-chain{display:grid;grid-template-columns:1fr;gap:6px;max-width:540px;margin:22px auto;text-align:center}
+.risk-chain>div{background:var(--pale);border:1px solid #bcd6df;border-radius:9px;padding:12px;font-weight:650}
+.risk-chain .impact{background:#fff2d8;border-color:#e4ba6b}
+.risk-chain span{color:var(--teal);font-size:20px;line-height:1.1}
+.risk-controls{display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:30px;padding-top:20px}
+.risk-controls .btn{min-height:44px}
+.risk-storage{font-weight:650;color:#804b00}
+.risk-completed{color:var(--teal);font-weight:750}
+@media(max-width:760px){.risk-shell{display:block}.risk-sidebar{position:static;margin-bottom:16px}.risk-sidebar h2{font-size:18px}#riskMenu{display:inline-block}.risk-sidebar nav[hidden]{display:none!important}.risk-article{padding:18px}.risk-planned{flex-wrap:wrap}.risk-controls .btn{flex:1 1 auto;text-align:center}.risk-crumb{overflow-wrap:anywhere}}
