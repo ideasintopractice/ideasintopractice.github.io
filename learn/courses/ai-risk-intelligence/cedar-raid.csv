@@ -1,0 +1,6 @@
+id,type,description,source,as_of_day,owner,required_or_validate_by,commitment_or_status
+D-01,Dependency,Verified content package required before import,Content coordinator update,9,Content coordinator,10,Target only; not confirmed
+I-01,Issue,Sample of 20 catalogue records contains 4 duplicate identifiers,Sample review log,9,Data reviewer,12,Open
+A-01,Assumption,Two reviewers can finish 120 catalogue checks in three working days,Review plan,9,Review lead,14,Unvalidated
+R-01,Risk,If content import starts late or requires rework then review may lose time before acceptance,Delivery register,9,Delivery lead,15,Open
+D-02,Dependency,Approved launch announcement text,Communications update,9,Communications lead,19,Confirmed target; independent of catalogue checks
